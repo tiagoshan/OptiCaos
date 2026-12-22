@@ -2,6 +2,8 @@
 
 Simulador de **logística urbana estocástica**: repartidores que entregan pedidos en una ciudad con tráfico cambiante, recalculando sus rutas en tiempo real.
 
+![Simulación en marcha con mapa, métricas y gráficas](docs/screenshot.png)
+
 ## Modelos que combina
 
 | Elemento | Técnica |
