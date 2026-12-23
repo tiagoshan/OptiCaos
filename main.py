@@ -1,15 +1,13 @@
 """
 FastAPI + WebSocket backend para el Optimizador de Caos.
 
-El loop de simulación corre como tarea asyncio en el fondo.
-El cliente envía comandos por WebSocket; el servidor pushea snapshots completos.
+Cada conexión WebSocket tiene su propia simulación. El cliente envía comandos y
+el servidor devuelve snapshots completos.
 """
 
 import asyncio
 import math
-from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Set
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse
@@ -44,11 +42,7 @@ def make_sim(grid_size=7, n_deliverers=4, lambda_orders=0.5, seed=42,
                           lambda_orders=lambda_orders, seed=seed + 1,
                           capacity=capacity)
     return {"city": city, "optimizer": optimizer, "sim": sim,
-            "running": False, "speed": 0.6, "step": 0}
-
-
-STATE: dict = make_sim()
-CLIENTS: Set[WebSocket] = set()
+            "running": False, "step": 0}
 
 # ──────────────────────────────────────────────────────────────────────────────
 
@@ -145,41 +139,7 @@ def snapshot(state: dict) -> dict:
     }
 
 
-async def broadcast(data: dict) -> None:
-    dead = set()
-    for ws in list(CLIENTS):
-        try:
-            await ws.send_json(data)
-        except Exception:
-            dead.add(ws)
-    CLIENTS.difference_update(dead)  # in-place mutation, no rebinding
-
-
-# ──────────────────────────────────────────────────────────────────────────────
-
-async def _sim_loop() -> None:
-    while True:
-        try:
-            if STATE["running"]:
-                # Run in thread so Dijkstra doesn't block the async event loop
-                await asyncio.to_thread(STATE["sim"].step, STATE["optimizer"])
-                STATE["step"] += 1
-                await broadcast(snapshot(STATE))
-        except Exception as exc:
-            import traceback
-            print(f"[SIM ERROR en paso {STATE['step']}]: {exc}")
-            traceback.print_exc()
-        await asyncio.sleep(STATE["speed"])
-
-
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    task = asyncio.create_task(_sim_loop())
-    yield
-    task.cancel()
-
-
-app = FastAPI(lifespan=lifespan)
+app = FastAPI()
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 
@@ -203,47 +163,31 @@ def read_params(p: dict) -> dict:
     }
 
 
-@app.websocket("/ws")
-async def ws_endpoint(websocket: WebSocket) -> None:
-    await websocket.accept()
-    CLIENTS.add(websocket)
-    await websocket.send_json(snapshot(STATE))
-    try:
-        while True:
-            msg = await websocket.receive_json()
-            cmd = msg.get("cmd", "")
-
-            if cmd == "step":
-                await asyncio.to_thread(STATE["sim"].step, STATE["optimizer"])
-                STATE["step"] += 1
-                await broadcast(snapshot(STATE))
-
-            elif cmd == "accident":
-                await asyncio.to_thread(
-                    STATE["sim"].step, STATE["optimizer"], True
-                )
-                STATE["step"] += 1
-                await broadcast(snapshot(STATE))
-
-            elif cmd == "toggle":
-                STATE["running"] = not STATE["running"]
-                await broadcast(snapshot(STATE))
-
-            elif cmd == "speed":
-                STATE["speed"] = max(0.05, float(msg.get("value", 0.6)))
-
-            elif cmd == "reset":
-                p = msg.get("params", {})
-                STATE.update(make_sim(**read_params(p),
-                                      strategy=str(p.get("strategy", "aco"))))
-                await broadcast(snapshot(STATE))
-
-    except WebSocketDisconnect:
-        CLIENTS.discard(websocket)
-
-
 # ──────────────────────────────────────────────────────────────────────────────
-# Side-by-side comparison. Each visitor gets a private pair of simulations.
+# Sessions. Every visitor gets private simulations; nothing is shared.
+
+MAX_SESSIONS = 30          # each open tab costs CPU while it runs
+open_sessions = 0
+
+
+class Solo:
+    """One simulation with the strategy chosen by the visitor."""
+
+    def __init__(self, strategy: str = "aco", **params):
+        self.side = make_sim(**params, strategy=strategy)
+        self.running = False
+
+    def step(self, force_accident: bool = False) -> None:
+        self.side["sim"].step(self.side["optimizer"], force_accident)
+        self.side["step"] += 1
+
+    def snapshot(self) -> dict:
+        return snapshot({**self.side, "running": self.running})
+
+    @classmethod
+    def from_message(cls, p: dict) -> "Solo":
+        return cls(strategy=str(p.get("strategy", "aco")), **read_params(p))
+
 
 class Duel:
     """Two simulations that differ only in the routing strategy."""
@@ -261,27 +205,39 @@ class Duel:
         return {name: snapshot({**side, "running": self.running})
                 for name, side in self.sides.items()}
 
+    @classmethod
+    def from_message(cls, p: dict) -> "Duel":
+        return cls(**read_params(p))
 
-@app.websocket("/ws/compare")
-async def ws_compare(websocket: WebSocket) -> None:
+
+async def serve(websocket: WebSocket, kind: type, speed: float) -> None:
+    global open_sessions
     await websocket.accept()
-    duel, speed = Duel(), 0.4
+    if open_sessions >= MAX_SESSIONS:
+        await websocket.close(code=1013)          # try again later
+        return
+    open_sessions += 1
+    session = kind.from_message({})
     lock = asyncio.Lock()      # one step or message at a time
 
+    async def send() -> None:
+        await websocket.send_json(session.snapshot())
+
     async def advance(force_accident: bool = False) -> None:
-        await asyncio.to_thread(duel.step, force_accident)
-        await websocket.send_json(duel.snapshot())
+        # Run in a thread so routing does not block the event loop.
+        await asyncio.to_thread(session.step, force_accident)
+        await send()
 
     async def loop() -> None:
         while True:
             async with lock:
-                if duel.running:
+                if session.running:
                     await advance()
             await asyncio.sleep(speed)
 
     task = asyncio.create_task(loop())
     try:
-        await websocket.send_json(duel.snapshot())
+        await send()
         while True:
             msg = await websocket.receive_json()
             cmd = msg.get("cmd", "")
@@ -291,14 +247,25 @@ async def ws_compare(websocket: WebSocket) -> None:
                 elif cmd == "accident":
                     await advance(force_accident=True)
                 elif cmd == "toggle":
-                    duel.running = not duel.running
-                    await websocket.send_json(duel.snapshot())
+                    session.running = not session.running
+                    await send()
                 elif cmd == "speed":
-                    speed = min(max(float(msg.get("value", 0.4)), 0.05), 5.0)
+                    speed = min(max(float(msg.get("value", speed)), 0.05), 5.0)
                 elif cmd == "reset":
-                    duel = Duel(**read_params(msg.get("params", {})))
-                    await websocket.send_json(duel.snapshot())
+                    session = kind.from_message(msg.get("params", {}))
+                    await send()
     except WebSocketDisconnect:
         pass
     finally:
         task.cancel()
+        open_sessions -= 1
+
+
+@app.websocket("/ws")
+async def ws_single(websocket: WebSocket) -> None:
+    await serve(websocket, Solo, speed=0.6)
+
+
+@app.websocket("/ws/compare")
+async def ws_compare(websocket: WebSocket) -> None:
+    await serve(websocket, Duel, speed=0.4)

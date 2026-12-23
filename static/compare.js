@@ -63,7 +63,7 @@ function reset() {
 }
 
 function connect() {
-  ws = new WebSocket(`ws://${location.host}/ws/compare`);
+  ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws/compare`);
   const badge = on => $('conn').classList.toggle('on', on);
   ws.onopen = () => { badge(true); send({ cmd: 'speed', value: stepSeconds() }); reset(); };
   ws.onmessage = e => receive(JSON.parse(e.data));

@@ -1,4 +1,5 @@
 import pytest
+from fastapi import WebSocketDisconnect
 from fastapi.testclient import TestClient
 
 import main
@@ -37,3 +38,23 @@ def test_out_of_range_parameters_are_clamped():
     assert len(state["sim"].deliverers) == 2
     assert state["sim"].lambda_orders == 1.5
     assert state["sim"].capacity == 1
+
+
+def test_each_visitor_has_a_private_simulation(client):
+    with client.websocket_connect("/ws") as one, client.websocket_connect("/ws") as two:
+        one.receive_json()
+        two.receive_json()
+        for _ in range(3):
+            one.send_json({"cmd": "step"})
+            assert one.receive_json()["step"] <= 3
+        two.send_json({"cmd": "step"})
+        assert two.receive_json()["step"] == 1
+
+
+def test_the_server_limits_open_sessions(client, monkeypatch):
+    monkeypatch.setattr(main, "MAX_SESSIONS", 1)
+    with client.websocket_connect("/ws") as one:
+        one.receive_json()
+        with client.websocket_connect("/ws") as two:
+            with pytest.raises(WebSocketDisconnect):
+                two.receive_json()

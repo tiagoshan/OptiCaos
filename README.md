@@ -61,11 +61,15 @@ pip install -r requirements.txt
 uvicorn main:app --reload
 ```
 
-En el mapa se ven los repartidores moviéndose por las calles, sus rutas, los pedidos, las entregas y los accidentes. El panel lateral agrupa actividad, ajustes, gráficas y modelo, y las animaciones se desactivan si el sistema pide movimiento reducido.
-
-Abre http://127.0.0.1:8000. La pestaña **Comparar** (`/comparar`) corre el ACO y el vecino más cercano lado a lado, con la misma ciudad, tráfico, accidentes y pedidos. Cada visitante tiene su propia comparación.
+Abre http://127.0.0.1:8000. La pestaña **Comparar** (`/comparar`) corre el ACO y el vecino más cercano lado a lado, con la misma ciudad, tráfico, accidentes y pedidos. Cada visitante tiene sus propias simulaciones en las dos pestañas.
 
 ![Dos mapas lado a lado con el marcador de cada estrategia](docs/comparar.png)
+
+En el mapa se ven los repartidores moviéndose por las calles, sus rutas, los pedidos, las entregas y los accidentes. El panel lateral agrupa actividad, ajustes, gráficas y modelo, y las animaciones se desactivan si el sistema pide movimiento reducido.
+
+## Publicar una demo
+
+El repositorio incluye `render.yaml` para [Render](https://render.com): en **New > Blueprint** se elige el repositorio y queda configurado. El servidor admite 30 pestañas abiertas a la vez (`MAX_SESSIONS` en `main.py`).
 
 ## Parámetros de la simulación
 
