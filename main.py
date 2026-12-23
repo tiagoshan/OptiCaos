@@ -28,7 +28,7 @@ DELIVERER_COLORS = [
 
 def make_sim(grid_size=7, n_deliverers=4, lambda_orders=0.3, seed=42) -> dict:
     city      = CityGraph(grid_size=grid_size, seed=seed)
-    optimizer = ACORouter(city, n_ants=20, n_iterations=30)
+    optimizer = ACORouter(city, n_ants=20, n_iterations=30, seed=seed + 2)
     sim       = SimEngine(city, n_deliverers=n_deliverers,
                           lambda_orders=lambda_orders, seed=seed + 1)
     return {"city": city, "optimizer": optimizer, "sim": sim,
@@ -58,6 +58,10 @@ def snapshot() -> dict:
     deliverers = []
     for did, d in sim.deliverers.items():
         cx, cy = city.pos_2d[d.position]
+        if d.progress > 0:   # draw it partway along the street
+            nx_, ny_ = city.pos_2d[d.route[1]]
+            cx += (nx_ - cx) * d.progress
+            cy += (ny_ - cy) * d.progress
         route  = [[float(city.pos_2d[n][0]), float(city.pos_2d[n][1])]
                   for n in d.route]
         deliverers.append({
@@ -117,7 +121,8 @@ def snapshot() -> dict:
             "on_time":   pct,
             "avg_time":  round(float(avg_t), 1),
             "accidents": sim.accidents_count,
-            "backlog":   len(sim.pending) + len(sim.active),
+            "pending":   len(sim.pending),
+            "active":    len(sim.active),
             "recalcs":   sim.recalculations,
         },
         "traffic_dist": [int(x) for x in city.traffic_distribution()],

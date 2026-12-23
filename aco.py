@@ -1,5 +1,5 @@
 """
-Ant Colony Optimisation — multi-stop Vehicle Routing.
+Ant Colony Optimisation — visit order for pickups and deliveries.
 
 Each call to optimize_route() runs `n_iterations` of `n_ants` ants.
 Ants choose which waypoint to visit next using:
@@ -28,6 +28,7 @@ class ACORouter:
         beta: float = 2.5,     # heuristic weight
         rho: float = 0.15,     # evaporation rate
         Q: float = 100.0,      # pheromone deposit constant
+        seed: int = 0,
     ):
         self.city = city
         self.n_ants = n_ants
@@ -36,6 +37,7 @@ class ACORouter:
         self.beta = beta
         self.rho = rho
         self.Q = Q
+        self.rng = np.random.default_rng(seed)
 
         n = city.n_nodes
         self.pheromones: np.ndarray = np.full((n, n), 0.1, dtype=float)
@@ -44,92 +46,70 @@ class ACORouter:
     # ------------------------------------------------------------------ public
 
     def optimize_route(
-        self, start: int, waypoints: List[int]
+        self, start: int, jobs: List[Tuple[Optional[int], int]]
     ) -> Tuple[List[int], float]:
         """
-        Return (full_path_as_node_list, total_travel_cost).
-        Visits every node in `waypoints` exactly once, starting from `start`.
+        Decide the visit order for a set of jobs, starting at `start`.
+
+        Each job is (origin, destination). `origin` is None when the parcel is
+        already on board. A destination can only be visited after its origin.
+        Returns (stops_in_visit_order, total_travel_cost).
         """
-        if not waypoints:
-            return [start], 0.0
-        if len(waypoints) == 1:
-            return self.city.shortest_path(start, waypoints[0])
+        if not jobs:
+            return [], 0.0
 
-        # Pre-compute all pairwise shortest paths among relevant nodes
-        nodes = list(dict.fromkeys([start] + waypoints))
-        cache: Dict[Tuple[int, int], Tuple[List[int], float]] = {}
-        for i, u in enumerate(nodes):
-            for v in nodes[i + 1:]:
-                path, cost = self.city.shortest_path(u, v)
-                cache[(u, v)] = (path, cost)
-                cache[(v, u)] = (list(reversed(path)), cost)
+        nodes = {start} | {n for job in jobs for n in job if n is not None}
+        cost_of: Dict[Tuple[int, int], float] = {
+            (u, v): self.city.shortest_path(u, v)[1]
+            for u in nodes for v in nodes
+        }
 
-        best_order: Optional[List[int]] = None
+        best_stops: List[int] = []
         best_cost = float("inf")
 
         for _iter in range(self.n_iterations):
             solutions: List[Tuple[List[int], float]] = []
 
             for _ in range(self.n_ants):
-                remaining = list(waypoints)
-                current   = start
-                order: List[int] = []
-                cost = 0.0
+                # (node, job index, is_pickup) that can be visited next
+                ready = [
+                    (o, i, True) if o is not None else (d, i, False)
+                    for i, (o, d) in enumerate(jobs)
+                ]
+                current, cost, stops = start, 0.0, []
 
-                while remaining:
-                    probs = np.zeros(len(remaining))
-                    for i, dest in enumerate(remaining):
-                        _, d = cache.get((current, dest), ([], float("inf")))
-                        if d < float("inf"):
-                            tau = self.pheromones[current][dest] ** self.alpha
-                            eta = (1.0 / d) ** self.beta
-                            probs[i] = tau * eta
+                while ready:
+                    weights = np.array([
+                        self.pheromones[current][node] ** self.alpha
+                        * (1.0 / max(cost_of[(current, node)], 0.1)) ** self.beta
+                        for node, _, _ in ready
+                    ])
+                    idx = int(self.rng.choice(len(ready), p=weights / weights.sum()))
+                    node, job, is_pickup = ready.pop(idx)
+                    if is_pickup:
+                        ready.append((jobs[job][1], job, False))
+                    cost += cost_of[(current, node)]
+                    stops.append(node)
+                    current = node
 
-                    total = probs.sum()
-                    if total < 1e-12:
-                        probs = np.ones(len(remaining)) / len(remaining)
-                    else:
-                        probs /= total
-
-                    idx = int(np.random.choice(len(remaining), p=probs))
-                    nxt = remaining.pop(idx)
-                    _, seg = cache.get((current, nxt), ([], float("inf")))
-                    cost += seg
-                    order.append(nxt)
-                    current = nxt
-
-                solutions.append((order, cost))
+                solutions.append((stops, cost))
                 if cost < best_cost:
-                    best_cost = cost
-                    best_order = order
+                    best_cost, best_stops = cost, stops
 
             # --- pheromone update ---
             self.pheromones *= (1.0 - self.rho)
+            for stops, c in solutions:
+                deposit = self.Q / max(c, 0.1)
+                prev = start
+                for node in stops:
+                    self.pheromones[prev][node] += deposit
+                    self.pheromones[node][prev] += deposit
+                    prev = node
             self.pheromones = np.clip(self.pheromones, 0.01, 200.0)
-
-            for order, c in solutions:
-                if 0 < c < float("inf"):
-                    deposit = self.Q / c
-                    prev = start
-                    for wp in order:
-                        self.pheromones[prev][wp] += deposit
-                        self.pheromones[wp][prev] += deposit
-                        prev = wp
 
             self.convergence.append(best_cost)
 
-        if best_order is None:
-            return [start], float("inf")
-
-        # Stitch together the full node-by-node path
-        full_path = [start]
-        current = start
-        for wp in best_order:
-            segment, _ = cache.get((current, wp), ([current, wp], 1.0))
-            full_path.extend(segment[1:])
-            current = wp
-
-        return full_path, best_cost
+        return best_stops, best_cost
 
     # ------------------------------------------------------------------ viz helper
 
