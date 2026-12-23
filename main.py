@@ -13,12 +13,15 @@ from typing import Set
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse
+from fastapi.staticfiles import StaticFiles
 
 from city import CityGraph
 from aco import STRATEGIES, ACORouter
 from simulation import SimEngine
 
 # ──────────────────────────────────────────────────────────────────────────────
+
+STATIC = Path(__file__).parent / "static"
 
 DELIVERER_COLORS = [
     "#e91e63", "#00bcd4", "#cddc39", "#ff5722",
@@ -28,6 +31,12 @@ DELIVERER_COLORS = [
 
 def make_sim(grid_size=7, n_deliverers=4, lambda_orders=0.5, seed=42,
              capacity=5, strategy="aco") -> dict:
+    # Values come from the browser: keep them in the ranges the interface offers.
+    grid_size     = min(max(grid_size, 5), 10)
+    n_deliverers  = min(max(n_deliverers, 2), 8)
+    lambda_orders = min(max(lambda_orders, 0.1), 1.5)
+    capacity      = min(max(capacity, 1), 8)
+    seed          = min(max(seed, 0), 999)
     city      = CityGraph(grid_size=grid_size, seed=seed)
     router    = STRATEGIES.get(strategy, ACORouter)
     optimizer = router(city, seed=seed + 2) if router is ACORouter else router(city)
@@ -43,10 +52,10 @@ CLIENTS: Set[WebSocket] = set()
 
 # ──────────────────────────────────────────────────────────────────────────────
 
-def snapshot() -> dict:
-    city = STATE["city"]
-    sim  = STATE["sim"]
-    opt  = STATE["optimizer"]
+def snapshot(state: dict) -> dict:
+    city = state["city"]
+    sim  = state["sim"]
+    opt  = state["optimizer"]
 
     edges = [
         [float(city.pos_2d[u][0]), float(city.pos_2d[u][1]),
@@ -107,10 +116,10 @@ def snapshot() -> dict:
 
     return {
         "time":       float(sim.time),
-        "step":       int(STATE["step"]),
+        "step":       int(state["step"]),
         "strategy":   opt.name,
         "grid_size":  city.grid_size,
-        "running":    STATE["running"],
+        "running":    state["running"],
         "edges":      edges,
         "nodes":      nodes,
         "deliverers": deliverers,
@@ -155,7 +164,7 @@ async def _sim_loop() -> None:
                 # Run in thread so Dijkstra doesn't block the async event loop
                 await asyncio.to_thread(STATE["sim"].step, STATE["optimizer"])
                 STATE["step"] += 1
-                await broadcast(snapshot())
+                await broadcast(snapshot(STATE))
         except Exception as exc:
             import traceback
             print(f"[SIM ERROR en paso {STATE['step']}]: {exc}")
@@ -171,19 +180,34 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(lifespan=lifespan)
+app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 
 @app.get("/")
 async def root() -> HTMLResponse:
-    html = Path("static/index.html").read_text(encoding="utf-8")
-    return HTMLResponse(html)
+    return HTMLResponse((STATIC / "index.html").read_text(encoding="utf-8"))
+
+
+@app.get("/comparar")
+async def compare() -> HTMLResponse:
+    return HTMLResponse((STATIC / "compare.html").read_text(encoding="utf-8"))
+
+
+def read_params(p: dict) -> dict:
+    return {
+        "grid_size":     int(p.get("grid_size",    7)),
+        "n_deliverers":  int(p.get("n_deliverers", 4)),
+        "lambda_orders": float(p.get("lambda",     0.5)),
+        "seed":          int(p.get("seed",         42)),
+        "capacity":      int(p.get("capacity",     5)),
+    }
 
 
 @app.websocket("/ws")
 async def ws_endpoint(websocket: WebSocket) -> None:
     await websocket.accept()
     CLIENTS.add(websocket)
-    await websocket.send_json(snapshot())
+    await websocket.send_json(snapshot(STATE))
     try:
         while True:
             msg = await websocket.receive_json()
@@ -192,33 +216,89 @@ async def ws_endpoint(websocket: WebSocket) -> None:
             if cmd == "step":
                 await asyncio.to_thread(STATE["sim"].step, STATE["optimizer"])
                 STATE["step"] += 1
-                await broadcast(snapshot())
+                await broadcast(snapshot(STATE))
 
             elif cmd == "accident":
                 await asyncio.to_thread(
                     STATE["sim"].step, STATE["optimizer"], True
                 )
                 STATE["step"] += 1
-                await broadcast(snapshot())
+                await broadcast(snapshot(STATE))
 
             elif cmd == "toggle":
                 STATE["running"] = not STATE["running"]
-                await broadcast(snapshot())
+                await broadcast(snapshot(STATE))
 
             elif cmd == "speed":
                 STATE["speed"] = max(0.05, float(msg.get("value", 0.6)))
 
             elif cmd == "reset":
                 p = msg.get("params", {})
-                STATE.update(make_sim(
-                    grid_size     = int(p.get("grid_size",    7)),
-                    n_deliverers  = int(p.get("n_deliverers", 4)),
-                    lambda_orders = float(p.get("lambda",     0.5)),
-                    seed          = int(p.get("seed",         42)),
-                    capacity      = int(p.get("capacity",     5)),
-                    strategy      = str(p.get("strategy",     "aco")),
-                ))
-                await broadcast(snapshot())
+                STATE.update(make_sim(**read_params(p),
+                                      strategy=str(p.get("strategy", "aco"))))
+                await broadcast(snapshot(STATE))
 
     except WebSocketDisconnect:
         CLIENTS.discard(websocket)
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Side-by-side comparison. Each visitor gets a private pair of simulations.
+
+class Duel:
+    """Two simulations that differ only in the routing strategy."""
+
+    def __init__(self, **params):
+        self.sides = {name: make_sim(**params, strategy=name) for name in STRATEGIES}
+        self.running = False
+
+    def step(self, force_accident: bool = False) -> None:
+        for side in self.sides.values():
+            side["sim"].step(side["optimizer"], force_accident)
+            side["step"] += 1
+
+    def snapshot(self) -> dict:
+        return {name: snapshot({**side, "running": self.running})
+                for name, side in self.sides.items()}
+
+
+@app.websocket("/ws/compare")
+async def ws_compare(websocket: WebSocket) -> None:
+    await websocket.accept()
+    duel, speed = Duel(), 0.4
+    lock = asyncio.Lock()      # one step or message at a time
+
+    async def advance(force_accident: bool = False) -> None:
+        await asyncio.to_thread(duel.step, force_accident)
+        await websocket.send_json(duel.snapshot())
+
+    async def loop() -> None:
+        while True:
+            async with lock:
+                if duel.running:
+                    await advance()
+            await asyncio.sleep(speed)
+
+    task = asyncio.create_task(loop())
+    try:
+        await websocket.send_json(duel.snapshot())
+        while True:
+            msg = await websocket.receive_json()
+            cmd = msg.get("cmd", "")
+            async with lock:
+                if cmd == "step":
+                    await advance()
+                elif cmd == "accident":
+                    await advance(force_accident=True)
+                elif cmd == "toggle":
+                    duel.running = not duel.running
+                    await websocket.send_json(duel.snapshot())
+                elif cmd == "speed":
+                    speed = min(max(float(msg.get("value", 0.4)), 0.05), 5.0)
+                elif cmd == "reset":
+                    duel = Duel(**read_params(msg.get("params", {})))
+                    await websocket.send_json(duel.snapshot())
+    except WebSocketDisconnect:
+        pass
+    finally:
+        task.cancel()

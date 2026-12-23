@@ -47,7 +47,7 @@ python benchmark.py
 
 ## Tecnologías
 
-Python · FastAPI · WebSocket · NumPy · NetworkX · Streamlit · Plotly
+Python · FastAPI · WebSocket · NumPy · NetworkX · JavaScript (canvas) · Chart.js
 
 ## Cómo ejecutarlo
 
@@ -57,17 +57,15 @@ cd OptiCaos
 pip install -r requirements.txt
 ```
 
-**Versión web (FastAPI + WebSocket):**
 ```bash
 uvicorn main:app --reload
 ```
 
 En el mapa se ven los repartidores moviéndose por las calles, sus rutas, los pedidos, las entregas y los accidentes. El panel lateral agrupa actividad, ajustes, gráficas y modelo, y las animaciones se desactivan si el sistema pide movimiento reducido.
 
-**Versión Streamlit:**
-```bash
-streamlit run app.py
-```
+Abre http://127.0.0.1:8000. La pestaña **Comparar** (`/comparar`) corre el ACO y el vecino más cercano lado a lado, con la misma ciudad, tráfico, accidentes y pedidos. Cada visitante tiene su propia comparación.
+
+![Dos mapas lado a lado con el marcador de cada estrategia](docs/comparar.png)
 
 ## Parámetros de la simulación
 
@@ -90,7 +88,6 @@ aco.py          # Estrategias de ruta: colonia de hormigas y vecino más cercano
 benchmark.py    # Comparación de estrategias con las mismas condiciones
 simulation.py   # Motor de simulación
 main.py         # Backend FastAPI + WebSocket
-app.py          # Interfaz alterna en Streamlit
-static/         # Frontend web
-tests/          # Pruebas de la simulación y del ACO
+static/         # Frontend web: simulación y comparación
+tests/          # Pruebas de la simulación, el ACO y el servidor
 ```

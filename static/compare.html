@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>OptiCaos · Comparar estrategias</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="duel">
+<header>
+  <h1>Opti<b>Caos</b></h1>
+  <span class="sub">Misma ciudad, mismo tráfico, mismos pedidos</span>
+  <nav><a href="/">Simulación</a><a href="/comparar" aria-current="page">Comparar</a></nav>
+  <span class="spacer"></span>
+  <div class="legend">
+    <span><i style="background:#31476a"></i>Libre</span>
+    <span><i style="background:var(--amber)"></i>Moderado</span>
+    <span><i style="background:var(--coral)"></i>Congestionado</span>
+    <span><i style="background:var(--rose)"></i>Bloqueado</span>
+    <span>○ Recogida</span><span>◆ Entrega</span>
+  </div>
+  <span class="conn" id="conn"><i></i><span>Desconectado</span></span>
+</header>
+
+<main class="card pane" style="grid-area:left;--series:var(--mint)">
+  <h2><i></i>Colonia de hormigas (ACO)</h2>
+  <canvas id="map-aco" aria-label="Mapa de la estrategia de colonia de hormigas"></canvas>
+</main>
+<section class="card pane" style="grid-area:right;--series:var(--amber)">
+  <h2><i></i>Vecino más cercano</h2>
+  <canvas id="map-nearest" aria-label="Mapa de la estrategia de vecino más cercano"></canvas>
+</section>
+
+<div class="board">
+  <section class="card">
+    <table class="score">
+      <thead><tr><th>Paso <span id="stepn">0</span></th><th style="--series:var(--mint)">ACO</th><th style="--series:var(--amber)">Vecino</th></tr></thead>
+      <tbody id="score"></tbody>
+    </table>
+  </section>
+  <section class="card">
+    <p class="cap">Tiempo medio de entrega a lo largo de la simulación (menos es mejor). Una sola semilla: cualquiera puede ir ganando.</p>
+    <div class="chart"><canvas id="c-duel"></canvas></div>
+  </section>
+  <section class="card controls">
+    <div class="row">
+      <button class="primary" id="run">▶ Iniciar</button>
+      <button id="step">+1</button>
+      <button class="danger" id="crash">Accidente</button>
+    </div>
+    <div class="fields">
+      <div class="sl"><label for="lambda">Pedidos/paso <output>0.5</output></label><input type="range" id="lambda" min="0.1" max="1.5" step="0.05" value="0.5"></div>
+      <div class="sl"><label for="capacity">Capacidad <output>5</output></label><input type="range" id="capacity" min="1" max="8" step="1" value="5"></div>
+      <div class="sl"><label for="deliv">Repartidores <output>4</output></label><input type="range" id="deliv" min="2" max="8" step="1" value="4"></div>
+      <div class="sl"><label for="seed">Semilla <output>42</output></label><input type="range" id="seed" min="0" max="999" step="1" value="42"></div>
+      <div class="sl"><label for="speed">Seg./paso <output>0.4</output></label><input type="range" id="speed" min="0.1" max="2" step="0.1" value="0.4"></div>
+      <button id="reset">Reiniciar</button>
+    </div>
+  </section>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<script src="/static/map.js"></script>
+<script src="/static/compare.js"></script>
+</body>
+</html>
