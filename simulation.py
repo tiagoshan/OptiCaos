@@ -4,8 +4,10 @@ Stochastic simulation engine.
 Order arrivals   → Poisson(λ)  each time step
 Traffic changes  → Markov chain (see city.py)
 Accidents        → Bernoulli(p=0.04) each step  →  re-trigger ACO for all deliverers
+Routing          → ACO picks the stop order, Dijkstra the streets between stops
+Re-routing       → on assignment, accident, or if traffic slows the route by 25%+
 Assignment       → greedy nearest-deliverer heuristic
-Movement         → discrete edge traversal with fractional progress
+Movement         → each step covers TRAVEL_PER_STEP; slower streets take longer
 """
 
 import numpy as np
@@ -13,6 +15,9 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
 from city import CityGraph
+
+REPLAN_THRESHOLD = 1.25   # re-route when the planned route gets 25% slower
+TRAVEL_PER_STEP  = 1.5    # travel-time units a deliverer covers in one step
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -41,6 +46,8 @@ class Deliverer:
     assigned_orders: List[int] = field(default_factory=list)
     deliveries_done: int   = 0
     time_moving:     float = 0.0
+    progress:        float = 0.0   # fraction of the street route[0] → route[1]
+    planned_time:    float = 0.0   # expected time of `route` when planned
 
 
 @dataclass
@@ -69,6 +76,7 @@ class SimEngine:
         self.accident_prob = accident_prob
         self.rng           = np.random.default_rng(seed)
         self.dt            = 1.0
+        self.dt_travel     = TRAVEL_PER_STEP
 
         self.time: float = 0.0
         self._order_id   = 0
@@ -118,45 +126,78 @@ class SimEngine:
         self._order_id += 1
         return o
 
-    def _recalc(self, did: int, optimizer) -> None:
-        """Rebuild route for deliverer using sequential Dijkstra.
+    def _route_time(self, route: List[int]) -> float:
+        return sum(self.city.travel_time(u, v) for u, v in zip(route, route[1:]))
 
-        Waypoints are always in pickup-before-delivery order so the ACO
-        ordering bug (dest before origin) cannot occur.
-        """
+    def _recalc(self, did: int, optimizer) -> None:
+        """ACO decides the stop order; Dijkstra joins consecutive stops."""
         d = self.deliverers[did]
 
-        # Build waypoints respecting pickup constraint:
-        # for each order: origin (if not yet picked up) → destination
-        waypoints: List[int] = []
+        # A deliverer halfway along a street must finish it before turning.
+        prefix = [d.position] if d.progress > 0 else []
+        start = d.route[1] if d.progress > 0 else d.position
+
+        jobs = []
         for oid in d.assigned_orders:
             o = self.orders[oid]
-            if not o.picked_up and d.position != o.origin:
-                waypoints.append(o.origin)
-            waypoints.append(o.destination)
+            jobs.append((None if o.picked_up else o.origin, o.destination))
 
-        if not waypoints:
-            d.route = [d.position]
-            return
+        stops, _ = optimizer.optimize_route(start, jobs)
 
-        # ACO: updates pheromones + convergence data for the chart/overlay.
-        # We run it but do NOT use its suggested order — the pickup constraint
-        # (origin before destination) must be respected, which ACO can violate.
-        optimizer.optimize_route(d.position, waypoints)
+        route = [start]
+        for stop in stops:
+            segment, _ = self.city.shortest_path(route[-1], stop)
+            route.extend(segment[1:])
 
-        # Sequential Dijkstra with guaranteed correct pickup ordering
-        route   = [d.position]
-        current = d.position
-        for wp in waypoints:
-            if wp == current:
-                continue
-            seg, _ = self.city.shortest_path(current, wp)
-            if seg:
-                route.extend(seg[1:])
-                current = wp
+        d.route = prefix + route
+        d.planned_time = self._route_time(d.route)
+        if jobs:
+            self.recalculations += 1
 
-        d.route = route
-        self.recalculations += 1
+    def _serve_stop(self, d: Deliverer) -> None:
+        """Pick up and deliver whatever belongs to the node the deliverer is on."""
+        for oid in list(d.assigned_orders):
+            o = self.orders[oid]
+
+            if not o.picked_up and d.position == o.origin:
+                o.picked_up   = True
+                o.pickup_time = self.time
+                self._log("RECOGIDA", f"R{d.id} recogió pedido #{oid}")
+
+            elif o.picked_up and d.position == o.destination:
+                o.delivered     = True
+                o.delivery_time = self.time
+                d.assigned_orders.remove(oid)
+                self.active.remove(oid)
+                self.completed.append(oid)
+                d.deliveries_done += 1
+
+                elapsed = o.delivery_time - o.created_at
+                self.total_delivered += 1
+                self.delivery_times.append(elapsed)
+                if o.delivery_time <= o.deadline:
+                    self.on_time += 1
+                    self._log("ENTREGA ✓", f"#{oid} en {elapsed:.1f}u (a tiempo)")
+                else:
+                    self._log("ENTREGA ✗", f"#{oid} en {elapsed:.1f}u (tarde)", "warning")
+
+    def _move(self, d: Deliverer) -> None:
+        """Advance up to `dt` time units; congested streets use more of them."""
+        budget = self.dt_travel
+        while budget > 1e-9 and len(d.route) >= 2:
+            edge_time = self.city.travel_time(d.route[0], d.route[1])
+            needed = (1.0 - d.progress) * edge_time
+            if budget < needed:
+                d.progress += budget / edge_time
+                d.time_moving += budget / self.dt_travel
+                return
+            budget -= needed
+            d.time_moving += needed / self.dt_travel
+            d.progress = 0.0
+            d.planned_time = max(d.planned_time - edge_time, 0.0)
+            d.route = d.route[1:]
+            d.position = d.route[0]
+            self._serve_stop(d)
 
     def _assign_pending(self, optimizer) -> None:
         for oid in list(self.pending):
@@ -177,6 +218,8 @@ class SimEngine:
                 self.deliverers[best_d].assigned_orders.append(oid)
                 self.pending.remove(oid)
                 self.active.append(oid)
+                if self.deliverers[best_d].progress == 0:
+                    self._serve_stop(self.deliverers[best_d])
                 self._recalc(best_d, optimizer)
                 self._log("ASIGNACIÓN", f"Pedido #{oid} → Repartidor {best_d}")
 
@@ -187,6 +230,7 @@ class SimEngine:
         self.time += self.dt
 
         # 1. Traffic / accidents
+        self.city.update_traffic()
         if force_accident or self.rng.random() < self.accident_prob:
             edge = self.city.trigger_accident()
             self.accidents_count += 1
@@ -194,7 +238,11 @@ class SimEngine:
             for did in self.deliverers:
                 self._recalc(did, optimizer)
         else:
-            self.city.update_traffic()
+            for did, d in self.deliverers.items():
+                if len(d.route) >= 2 and self._route_time(d.route) > d.planned_time * REPLAN_THRESHOLD:
+                    self._recalc(did, optimizer)
+                    # Compare against the new plan from now on
+                    d.planned_time = self._route_time(d.route)
 
         # 2. New orders — Poisson arrival
         n_new = int(self.rng.poisson(self.lambda_orders))
@@ -208,37 +256,6 @@ class SimEngine:
         # 3. Assign unassigned orders
         self._assign_pending(optimizer)
 
-        # 4. Move deliverers — one node per step (traffic affects route choice, not speed)
-        for did, d in self.deliverers.items():
-            if len(d.route) < 2:
-                continue
-
-            d.position    = d.route[1]
-            d.route       = d.route[1:]
-            d.time_moving += self.dt
-
-            for oid in list(d.assigned_orders):
-                o = self.orders[oid]
-
-                if not o.picked_up and d.position == o.origin:
-                    o.picked_up   = True
-                    o.pickup_time = self.time
-                    self._log("RECOGIDA", f"R{did} recogió pedido #{oid}")
-
-                elif o.picked_up and not o.delivered and d.position == o.destination:
-                    o.delivered    = True
-                    o.delivery_time = self.time
-                    d.assigned_orders.remove(oid)
-                    self.active.remove(oid)
-                    self.completed.append(oid)
-                    d.deliveries_done += 1
-
-                    elapsed  = o.delivery_time - o.created_at
-                    in_time  = o.delivery_time <= o.deadline
-                    self.total_delivered += 1
-                    self.delivery_times.append(elapsed)
-                    if in_time:
-                        self.on_time += 1
-                        self._log("ENTREGA ✓", f"#{oid} en {elapsed:.1f}u (a tiempo)")
-                    else:
-                        self._log("ENTREGA ✗", f"#{oid} en {elapsed:.1f}u (tarde)", "warning")
+        # 4. Move deliverers
+        for d in self.deliverers.values():
+            self._move(d)

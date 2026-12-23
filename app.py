@@ -56,7 +56,7 @@ DELIVERER_COLORS = [
 
 def build_simulation(grid_size, n_deliverers, lambda_orders, seed):
     city      = CityGraph(grid_size=grid_size, seed=seed)
-    optimizer = ACORouter(city, n_ants=20, n_iterations=30)
+    optimizer = ACORouter(city, n_ants=20, n_iterations=30, seed=seed + 2)
     sim       = SimEngine(city, n_deliverers=n_deliverers,
                           lambda_orders=lambda_orders, seed=seed + 1)
     return city, optimizer, sim
@@ -163,21 +163,21 @@ st.caption(
     f"λ = **{sim.lambda_orders}**"
 )
 
-k1, k2, k3, k4, k5, k6 = st.columns(6)
+k1, k2, k3, k4, k5, k6, k7 = st.columns(7)
 
 pct_time = (
     round(100 * sim.on_time / sim.total_delivered)
     if sim.total_delivered > 0 else 0
 )
 avg_t = round(np.mean(sim.delivery_times), 1) if sim.delivery_times else 0.0
-backlog = len(sim.pending) + len(sim.active)
 
 k1.metric("📦 Entregados",  sim.total_delivered)
 k2.metric("✅ A tiempo",    f"{pct_time}%")
 k3.metric("⏱ Tiempo medio", f"{avg_t} u")
 k4.metric("🚧 Accidentes",  sim.accidents_count)
-k5.metric("📬 En espera",   backlog)
-k6.metric("🔄 Recalcs ACO", sim.recalculations)
+k5.metric("📬 Sin asignar", len(sim.pending))
+k6.metric("🛵 En curso",    len(sim.active))
+k7.metric("🔄 Recalcs ACO", sim.recalculations)
 
 st.markdown("---")
 
