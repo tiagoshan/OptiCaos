@@ -2,7 +2,7 @@
 
 Simulador de **logística urbana estocástica**: repartidores que entregan pedidos en una ciudad con tráfico cambiante, recalculando sus rutas en tiempo real.
 
-![Simulación en marcha con mapa, métricas y gráficas](docs/screenshot.png)
+![Centro de control con el mapa animado, las métricas y el registro de actividad](docs/screenshot.png)
 
 ## Modelos que combina
 
@@ -38,6 +38,8 @@ pip install -r requirements.txt
 ```bash
 uvicorn main:app --reload
 ```
+
+En el mapa se ven los repartidores moviéndose por las calles, sus rutas, los pedidos, las entregas y los accidentes. El panel lateral agrupa actividad, ajustes, gráficas y modelo, y las animaciones se desactivan si el sistema pide movimiento reducido.
 
 **Versión Streamlit:**
 ```bash
