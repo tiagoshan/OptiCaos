@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from aco import ACORouter
+from aco import ACORouter, NearestRouter
 from city import BLOCKED, FREE, CityGraph
 from simulation import Order, SimEngine
 
@@ -42,7 +42,7 @@ def test_same_seed_gives_the_same_result():
         np.random.seed(noise)          # global randomness must not matter
         _, optimizer, sim = make()
         run(sim, optimizer, 150)
-        results.append((sim.delivery_times, optimizer.pheromones.tolist()))
+        results.append((sim.delivery_times, sorted(optimizer.streets.items())))
     assert results[0] == results[1]
 
 
@@ -87,3 +87,37 @@ def test_blocked_streets_are_slower():
             sim._move(d)
         reached[state] = d.position + d.progress
     assert reached[BLOCKED] < reached[FREE]
+
+
+@pytest.mark.parametrize("router", [ACORouter, NearestRouter])
+@pytest.mark.parametrize("seed", range(3))
+def test_every_strategy_visits_all_stops_in_a_valid_order(router, seed):
+    city = CityGraph(seed=seed)
+    jobs = [(k, 48 - k) for k in range(1, 9)]
+    stops, cost = router(city).optimize_route(0, jobs)
+    assert sorted(stops) == sorted(n for job in jobs for n in job)
+    assert all(stops.index(o) < stops.index(d) for o, d in jobs)
+    legs = zip([0] + stops, stops)
+    assert cost == pytest.approx(sum(city.shortest_path(a, b)[1] for a, b in legs))
+
+
+def test_both_strategies_face_the_same_orders_and_traffic():
+    worlds = []
+    for router in (ACORouter, NearestRouter):
+        city = CityGraph(seed=7)
+        sim = SimEngine(city, lambda_orders=0.8, seed=8, capacity=6)
+        run(sim, router(city), 80)
+        orders = [(o.origin, o.destination, o.deadline) for o in sim.orders.values()]
+        worlds.append((orders, dict(city.traffic)))
+    assert worlds[0] == worlds[1]
+
+
+@pytest.mark.parametrize("capacity", [1, 8])
+def test_deliverers_respect_their_capacity(capacity):
+    city = CityGraph(seed=3)
+    sim = SimEngine(city, lambda_orders=1.5, seed=4, capacity=capacity)
+    router = NearestRouter(city)
+    for _ in range(60):
+        sim.step(router)
+        assert max(len(d.assigned_orders) for d in sim.deliverers.values()) <= capacity
+    assert any(len(d.assigned_orders) == capacity for d in sim.deliverers.values())

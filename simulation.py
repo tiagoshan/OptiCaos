@@ -3,8 +3,9 @@ Stochastic simulation engine.
 
 Order arrivals   → Poisson(λ)  each time step
 Traffic changes  → Markov chain (see city.py)
-Accidents        → Bernoulli(p=0.04) each step  →  re-trigger ACO for all deliverers
-Routing          → ACO picks the stop order, Dijkstra the streets between stops
+Accidents        → Bernoulli(p=0.04) each step  →  re-route all deliverers
+Routing          → a strategy (ACO or nearest neighbour) picks the stop order,
+                   Dijkstra the streets between stops
 Re-routing       → on assignment, accident, or if traffic slows the route by 25%+
 Assignment       → greedy nearest-deliverer heuristic
 Movement         → each step covers TRAVEL_PER_STEP; slower streets take longer
@@ -70,8 +71,10 @@ class SimEngine:
         lambda_orders: float = 0.3,
         accident_prob: float = 0.04,
         seed: int = 99,
+        capacity: int = 3,   # orders a deliverer can hold at once
     ):
         self.city          = city
+        self.capacity      = capacity
         self.lambda_orders = lambda_orders
         self.accident_prob = accident_prob
         self.rng           = np.random.default_rng(seed)
@@ -130,7 +133,7 @@ class SimEngine:
         return sum(self.city.travel_time(u, v) for u, v in zip(route, route[1:]))
 
     def _recalc(self, did: int, optimizer) -> None:
-        """ACO decides the stop order; Dijkstra joins consecutive stops."""
+        """The optimizer decides the stop order; Dijkstra joins consecutive stops."""
         d = self.deliverers[did]
 
         # A deliverer halfway along a street must finish it before turning.
@@ -205,7 +208,7 @@ class SimEngine:
             best_d, best_score = -1, float("inf")
 
             for did, d in self.deliverers.items():
-                if len(d.assigned_orders) >= 3:
+                if len(d.assigned_orders) >= self.capacity:
                     continue
                 _, dist = self.city.shortest_path(d.position, o.origin)
                 score   = dist + len(d.assigned_orders) * 4.0

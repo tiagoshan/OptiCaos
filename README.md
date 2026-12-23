@@ -4,6 +4,29 @@ Simulador de **logística urbana estocástica**: repartidores que entregan pedid
 
 ![Centro de control con el mapa animado, las métricas y el registro de actividad](docs/screenshot.png)
 
+## ¿El ACO mejora las entregas?
+
+Comparado con ir siempre a la parada más cercana (vecino más cercano), con la misma ciudad, tráfico, accidentes y pedidos. Promedio de 30 semillas y 300 pasos; los tiempos están en pasos de simulación.
+
+| Carga | λ · pedidos por repartidor | Entrega media: vecino → ACO | p95: vecino → ACO | A tiempo: vecino → ACO | Semillas en que gana el ACO |
+|---|---|---|---|---|---|
+| Baja | 0.3 · 3 | 18.3 → 17.3 (−5 %) | 40.8 → 37.2 | 69 % → 72 % | 22 de 30 |
+| Media | 0.5 · 5 | 29.1 → 27.1 (−7 %) | 69.8 → 62.7 | 48 % → 49 % | 24 de 30 |
+| Alta | 0.8 · 8 | 44.5 → 40.6 (−9 %) | 97.6 → 88.5 | 26 % → 29 % | 25 de 30 |
+
+**Lo que se aprendió:**
+
+- **Importa qué se optimiza.** Un ACO que busca el recorrido más corto no mejora las entregas: empata en carga baja y es peor en media y alta (30.1 y 47.6 de entrega media). Gana cuando minimiza lo que espera cada cliente.
+- **La ventaja crece con la carga**, porque hay más órdenes posibles entre los que elegir.
+- **No gana siempre:** en 5 a 8 de cada 30 semillas el vecino más cercano termina mejor. El ACO ordena las paradas que conoce en ese momento, sin prever los pedidos que llegarán.
+- **Tiene un costo:** calcular una ruta toma unas 4 veces más (unos 31 ms frente a 7 ms en carga alta, en un equipo de escritorio).
+
+Para repetirlo:
+
+```bash
+python benchmark.py
+```
+
 ## Modelos que combina
 
 | Elemento | Técnica |
@@ -48,7 +71,9 @@ streamlit run app.py
 
 ## Parámetros de la simulación
 
-Tamaño de la cuadrícula, número de repartidores, λ de pedidos y semilla aleatoria.
+Tamaño de la cuadrícula, número de repartidores, λ de pedidos, semilla aleatoria y, en la versión web, estrategia de ruta (ACO o vecino más cercano) y pedidos por repartidor.
+
+El botón **Calles usadas** resalta las calles por las que más han pasado las rutas elegidas recientemente.
 
 ## Pruebas
 
@@ -61,7 +86,8 @@ pytest
 
 ```
 city.py         # Grafo de la ciudad y matriz de transición del tráfico
-aco.py          # Algoritmo de colonia de hormigas
+aco.py          # Estrategias de ruta: colonia de hormigas y vecino más cercano
+benchmark.py    # Comparación de estrategias con las mismas condiciones
 simulation.py   # Motor de simulación
 main.py         # Backend FastAPI + WebSocket
 app.py          # Interfaz alterna en Streamlit

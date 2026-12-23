@@ -99,6 +99,11 @@ class CityGraph:
         except (nx.NetworkXNoPath, nx.NodeNotFound):
             return [], float("inf")
 
+    def times_from(self, src: int) -> Dict[int, float]:
+        """Current travel time from `src` to every node (one Dijkstra run)."""
+        return nx.single_source_dijkstra_path_length(
+            self.G, src, weight=lambda u, v, _: self.travel_time(u, v))
+
     # ------------------------------------------------------------------ metrics
 
     def traffic_distribution(self) -> List[int]:

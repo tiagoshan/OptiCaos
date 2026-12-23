@@ -37,7 +37,7 @@ h1 b{color:var(--mint)}
 button{font:500 13px var(--body);color:var(--text);background:transparent;border:1px solid transparent;border-radius:9px;padding:8px 14px;cursor:pointer;transition:background .2s,transform .12s,border-color .2s}
 button:hover{background:var(--panel-2)}
 button:active{transform:scale(.95)}
-button:focus-visible,input:focus-visible{outline:2px solid var(--sky);outline-offset:2px}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--sky);outline-offset:2px}
 .primary{background:var(--mint);color:#042b24;font-weight:600;min-width:108px}
 .primary:hover{background:#6bf0d5}
 .primary.run{background:var(--panel-2);color:var(--mint);border-color:var(--mint)}
@@ -81,6 +81,7 @@ aside{grid-area:side;display:flex;flex-direction:column;gap:12px;min-height:0}
 .sl label{display:flex;justify-content:space-between;color:var(--muted);font-size:12px}
 .sl output{font-family:var(--mono);color:var(--text)}
 input[type=range]{width:100%;accent-color:var(--mint)}
+select{width:100%;margin-top:4px;padding:7px 8px;font:13px var(--body);color:var(--text);background:var(--panel-2);border:1px solid var(--line);border-radius:9px}
 #reset{border-color:var(--sky);color:var(--sky)}
 .chart{position:relative;flex:1;min-height:90px}
 .cap{color:var(--muted);font-size:11.5px;margin-bottom:6px}
@@ -113,7 +114,7 @@ td{border-radius:6px;padding:6px 2px} th{color:var(--muted);font-weight:400}
     <span><i style="background:var(--rose)"></i>Bloqueado</span>
     <span>○ Recogida</span><span>◆ Entrega</span>
   </div>
-  <button class="toggle" id="phi" aria-pressed="false">Feromonas</button>
+  <button class="toggle" id="phi" aria-pressed="false">Calles usadas</button>
   <div class="dock">
     <button class="primary" id="run">▶ Iniciar</button>
     <button id="step">+1 paso</button>
@@ -147,8 +148,10 @@ td{border-radius:6px;padding:6px 2px} th{color:var(--muted);font-weight:400}
     <div class="view on" id="v-events"><ul id="log"></ul></div>
     <div class="view" id="v-params">
       <div class="sl"><label for="grid">Tamaño de la ciudad <output>7</output></label><input type="range" id="grid" min="5" max="10" value="7"></div>
+      <div class="sl"><label for="strategy">Estrategia de ruta</label><select id="strategy"><option value="aco">Colonia de hormigas (ACO)</option><option value="nearest">Vecino más cercano</option></select></div>
+      <div class="sl"><label for="capacity">Pedidos por repartidor <output>5</output></label><input type="range" id="capacity" min="1" max="8" value="5"></div>
       <div class="sl"><label for="deliv">Repartidores <output>4</output></label><input type="range" id="deliv" min="2" max="8" value="4"></div>
-      <div class="sl"><label for="lambda">Pedidos por paso (λ) <output>0.3</output></label><input type="range" id="lambda" min="0.1" max="1.5" step="0.05" value="0.3"></div>
+      <div class="sl"><label for="lambda">Pedidos por paso (λ) <output>0.5</output></label><input type="range" id="lambda" min="0.1" max="1.5" step="0.05" value="0.5"></div>
       <div class="sl"><label for="seed">Semilla <output>42</output></label><input type="range" id="seed" min="0" max="999" value="42"></div>
       <div class="sl"><label for="speed">Segundos por paso <output>0.6</output></label><input type="range" id="speed" min="0.1" max="2" step="0.1" value="0.6"></div>
       <button id="reset">Reiniciar con estos ajustes</button>
@@ -158,7 +161,7 @@ td{border-radius:6px;padding:6px 2px} th{color:var(--muted);font-weight:400}
       <p class="cap">Llegada de pedidos: teórica y observada</p><div class="chart"><canvas id="c-poisson"></canvas></div>
     </div>
     <div class="view" id="v-model">
-      <p class="cap">Mejor costo del ACO por iteración</p><div class="chart"><canvas id="c-aco"></canvas></div>
+      <p class="cap">ACO: espera total de la última ruta con 3 o más pedidos, por iteración</p><div class="chart"><canvas id="c-aco"></canvas></div>
       <p class="cap">Cadena de Markov: probabilidad de pasar de un estado (fila) a otro</p>
       <table id="markov"></table>
     </div>
@@ -406,7 +409,7 @@ $('crash').onclick = () => send({ cmd: 'accident' });
 $('phi').onclick = e => { showPhi = !showPhi; e.target.setAttribute('aria-pressed', showPhi); };
 $('reset').onclick = () => {
   state = null;
-  send({ cmd: 'reset', params: { grid_size: +$('grid').value, n_deliverers: +$('deliv').value, lambda: +$('lambda').value, seed: +$('seed').value } });
+  send({ cmd: 'reset', params: { grid_size: +$('grid').value, n_deliverers: +$('deliv').value, lambda: +$('lambda').value, seed: +$('seed').value, capacity: +$('capacity').value, strategy: $('strategy').value } });
 };
 document.querySelectorAll('input[type=range]').forEach(i => i.oninput = () => {
   i.parentNode.querySelector('output').textContent = i.value;

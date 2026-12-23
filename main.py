@@ -15,7 +15,7 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse
 
 from city import CityGraph
-from aco import ACORouter
+from aco import STRATEGIES, ACORouter
 from simulation import SimEngine
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -26,11 +26,14 @@ DELIVERER_COLORS = [
 ]
 
 
-def make_sim(grid_size=7, n_deliverers=4, lambda_orders=0.3, seed=42) -> dict:
+def make_sim(grid_size=7, n_deliverers=4, lambda_orders=0.5, seed=42,
+             capacity=5, strategy="aco") -> dict:
     city      = CityGraph(grid_size=grid_size, seed=seed)
-    optimizer = ACORouter(city, n_ants=20, n_iterations=30, seed=seed + 2)
+    router    = STRATEGIES.get(strategy, ACORouter)
+    optimizer = router(city, seed=seed + 2) if router is ACORouter else router(city)
     sim       = SimEngine(city, n_deliverers=n_deliverers,
-                          lambda_orders=lambda_orders, seed=seed + 1)
+                          lambda_orders=lambda_orders, seed=seed + 1,
+                          capacity=capacity)
     return {"city": city, "optimizer": optimizer, "sim": sim,
             "running": False, "speed": 0.6, "step": 0}
 
@@ -105,6 +108,7 @@ def snapshot() -> dict:
     return {
         "time":       float(sim.time),
         "step":       int(STATE["step"]),
+        "strategy":   opt.name,
         "grid_size":  city.grid_size,
         "running":    STATE["running"],
         "edges":      edges,
@@ -209,8 +213,10 @@ async def ws_endpoint(websocket: WebSocket) -> None:
                 STATE.update(make_sim(
                     grid_size     = int(p.get("grid_size",    7)),
                     n_deliverers  = int(p.get("n_deliverers", 4)),
-                    lambda_orders = float(p.get("lambda",     0.3)),
+                    lambda_orders = float(p.get("lambda",     0.5)),
                     seed          = int(p.get("seed",         42)),
+                    capacity      = int(p.get("capacity",     5)),
+                    strategy      = str(p.get("strategy",     "aco")),
                 ))
                 await broadcast(snapshot())
 

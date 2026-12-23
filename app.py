@@ -58,7 +58,8 @@ def build_simulation(grid_size, n_deliverers, lambda_orders, seed):
     city      = CityGraph(grid_size=grid_size, seed=seed)
     optimizer = ACORouter(city, n_ants=20, n_iterations=30, seed=seed + 2)
     sim       = SimEngine(city, n_deliverers=n_deliverers,
-                          lambda_orders=lambda_orders, seed=seed + 1)
+                          lambda_orders=lambda_orders, seed=seed + 1,
+                          capacity=5)
     return city, optimizer, sim
 
 
@@ -78,7 +79,7 @@ with st.sidebar:
 
     grid_size    = st.slider("Tamaño de ciudad (N×N)", 5, 10, 7, key="grid")
     n_deliverers = st.slider("Repartidores",           2,  8, 4, key="ndeliv")
-    lambda_val   = st.slider("λ — tasa Poisson (pedidos/paso)", 0.1, 1.5, 0.3, 0.05, key="lam")
+    lambda_val   = st.slider("λ — tasa Poisson (pedidos/paso)", 0.1, 1.5, 0.5, 0.05, key="lam")
     speed        = st.slider("Segundos por paso (modo auto)",   0.1, 2.0, 0.5, 0.1,  key="spd")
     seed         = st.number_input("Semilla aleatoria", 0, 9999, 42, key="seed")
 
