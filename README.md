@@ -95,3 +95,7 @@ main.py         # Backend FastAPI + WebSocket
 static/         # Frontend web: simulación y comparación
 tests/          # Pruebas de la simulación, el ACO y el servidor
 ```
+
+## Licencia
+
+[MIT](LICENSE).
